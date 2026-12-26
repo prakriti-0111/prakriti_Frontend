@@ -285,36 +285,164 @@ class CartPage extends React.Component {
     return rows;
   };
 
-  // The picked option and its purity, as on the product details page but
-  // read-only: they are changed from the product details page, not the cart.
-  renderMaterialChoice = (cartItem, row) => (
-    <div className="d-flex gap-2">
-      <Form.Select
-        value={row.selected.material_id}
-        disabled
-        className="rounded"
-        aria-label="Selected option"
-      >
-        {row.options.map((option, k) => (
-          <option value={option.material_id} key={k}>
-            {option.material_name}
-          </option>
-        ))}
-      </Form.Select>
-      <Form.Select
-        value={this.getDisplayPurity(cartItem, row.selected)}
-        disabled
-        className="rounded"
-        aria-label={row.selected.material_name + " purity"}
-      >
-        {row.selected.purities.map((purity, k) => (
-          <option value={purity.id} key={k}>
-            {purity.name}
-          </option>
-        ))}
-      </Form.Select>
-    </div>
-  );
+  // Purity to keep when a material is (re)picked: the wanted one when that
+  // material offers it, else the material's first purity (as the product page).
+  pickPurity = (material, wantedPurityId) => {
+    const purities = material.purities || [];
+    const kept = purities.find((p) => p.id == wantedPurityId);
+    if (kept) return kept.id;
+    return purities.length > 0 ? purities[0].id : null;
+  };
+
+  // Saves the size and the picked materials of a cart line. The API works out
+  // the price again from what is saved, the same way as the product details page.
+  saveChoices = (item, sizeMaterial, picks) => {
+    if (this.isStockItem(item) || !sizeMaterial) {
+      return;
+    }
+    let total_weight = 0;
+    const materials = [];
+    picks.forEach(({ material, purityId }) => {
+      if (materials.some((m) => m.material_id == material.material_id)) {
+        return;
+      }
+      const gram = weightFormat(
+        convertUnitToGram(material.unit_name, material.weight),
+      );
+      total_weight += parseFloat(gram);
+      materials.push({
+        material_id: material.material_id,
+        purity_id: this.pickPurity(material, purityId),
+        weight: material.weight,
+        unit_id: material.unit_id,
+        quantity: material.quantity,
+      });
+    });
+    if (materials.length == 0) {
+      return;
+    }
+    this.setState({ loading: true });
+    this.props.actions.CartUpdateSizeMaterial(item.id, {
+      total_weight: total_weight,
+      size_id: sizeMaterial.size_id,
+      materials: materials,
+    });
+  };
+
+  // Size changed: keep the same options and purities where the new size has
+  // them, otherwise fall back to the first option / first purity.
+  handleSizeChange = (item, sizeId) => {
+    const sizeMaterial = _.find(item.size_materials, (s) => s.size_id == sizeId);
+    if (!sizeMaterial) {
+      return;
+    }
+    const groups = sizeMaterial.mgroup || [];
+    const picks = [];
+    if (groups.length == 0) {
+      sizeMaterial.materials.forEach((material) => {
+        picks.push({
+          material: material,
+          purityId: this.getSelectedPurity(item, material.material_id),
+        });
+      });
+    } else {
+      groups.forEach((groupId) => {
+        const options = sizeMaterial.materials.filter((m) => m.group == groupId);
+        if (options.length == 0) {
+          return;
+        }
+        let kept = options.filter((m) =>
+          _.some(item.cart_material, (c) => c.material_id == m.material_id),
+        );
+        if (kept.length == 0) {
+          kept = [options[0]];
+        }
+        kept.forEach((material) => {
+          picks.push({
+            material: material,
+            purityId: this.getSelectedPurity(item, material.material_id),
+          });
+        });
+      });
+    }
+    this.saveChoices(item, sizeMaterial, picks);
+  };
+
+  // Another option of the same group picked (e.g. 10-Diamond -> 20-Diamond).
+  handleOptionChange = (item, changedRow, materialId) => {
+    const picks = this.getMaterialRows(item).map((row) => {
+      if (row !== changedRow && row.selected.material_id != changedRow.selected.material_id) {
+        return {
+          material: row.selected,
+          purityId: this.getDisplayPurity(item, row.selected),
+        };
+      }
+      const material =
+        row.options.find((m) => m.material_id == materialId) || row.selected;
+      return {
+        material: material,
+        purityId: this.getDisplayPurity(item, row.selected),
+      };
+    });
+    this.saveChoices(item, this.getSizeMaterial(item), picks);
+  };
+
+  handlPurityChange = (cartId, materialId, purityId) => {
+    if (this.isStockCartId(cartId)) {
+      return;
+    }
+    this.setState({
+      loading: true,
+    });
+    this.props.actions.CartUpdateSizeMaterial(cartId, {
+      material_id: materialId,
+      purity_id: purityId,
+    });
+  };
+
+  // The picked option and its purity, as on the product details page. Both
+  // can be changed here; only stock lines are locked.
+  renderMaterialChoice = (cartItem, row) => {
+    const isStock = this.isStockItem(cartItem);
+    return (
+      <div className="d-flex gap-2">
+        <Form.Select
+          value={row.selected.material_id}
+          disabled={isStock}
+          onChange={(e) =>
+            this.handleOptionChange(cartItem, row, e.target.value)
+          }
+          className="rounded mb-0"
+          aria-label="Selected option"
+        >
+          {row.options.map((option, k) => (
+            <option value={option.material_id} key={k}>
+              {option.material_name}
+            </option>
+          ))}
+        </Form.Select>
+        <Form.Select
+          value={this.getDisplayPurity(cartItem, row.selected)}
+          disabled={isStock}
+          onChange={(e) =>
+            this.handlPurityChange(
+              cartItem.id,
+              row.selected.material_id,
+              e.target.value,
+            )
+          }
+          className="rounded mb-0"
+          aria-label={row.selected.material_name + " purity"}
+        >
+          {row.selected.purities.map((purity, k) => (
+            <option value={purity.id} key={k}>
+              {purity.name}
+            </option>
+          ))}
+        </Form.Select>
+      </div>
+    );
+  };
 
   applyPromocode = () => {
     if (isEmpty(this.state.code)) {
@@ -581,7 +709,10 @@ class CartPage extends React.Component {
                                               <Form.Select
                                                 value={val.size_id}
                                                 className="rounded"
-                                                disabled
+                                                disabled={isStock}
+                                              onChange={(e) =>
+                                                this.handleSizeChange(val, e.target.value)
+                                              }
                                               >
                                                 {val.size_materials.map(
                                                   (i, k) => (
@@ -665,7 +796,14 @@ class CartPage extends React.Component {
                                                       val,
                                                       row.selected,
                                                     )}
-                                                    disabled
+                                                    disabled={isStock}
+                                                    onChange={(e) =>
+                                                      this.handlPurityChange(
+                                                        val.id,
+                                                        row.selected.material_id,
+                                                        e.target.value,
+                                                      )
+                                                    }
                                                     className="rounded"
                                                   >
                                                     {row.selected.purities.map(
@@ -1110,7 +1248,10 @@ class CartPage extends React.Component {
                                 <Form.Label>Size:</Form.Label>
                                 <Form.Select
                                   value={val.size_id}
-                                  disabled
+                                  disabled={isStock}
+                                onChange={(e) =>
+                                  this.handleSizeChange(val, e.target.value)
+                                }
                                 >
                                   {val.size_materials.map((i, k) => (
                                     <option value={i.size_id} key={k}>
@@ -1165,7 +1306,14 @@ class CartPage extends React.Component {
                                         val,
                                         row.selected,
                                       )}
-                                      disabled
+                                      disabled={isStock}
+                                      onChange={(e) =>
+                                        this.handlPurityChange(
+                                          val.id,
+                                          row.selected.material_id,
+                                          e.target.value,
+                                        )
+                                      }
                                       className={
                                         this.getDisplayPurity(
                                           val,
