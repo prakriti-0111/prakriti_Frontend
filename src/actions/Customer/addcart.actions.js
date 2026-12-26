@@ -113,6 +113,11 @@ export const CartUpdateSizeMaterial = (id, data) => {
                 });
             })
             .catch(error => {
+                // show the API's message (e.g. quantity limit on merge) and stop the loader
+                dispatch({
+                    type: UPDATE_ADDCART,
+                    payload: (error.response && error.response.data) || {success: false, message: "Cart could not be updated."}
+                });
             })
     }
 }
