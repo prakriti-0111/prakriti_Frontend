@@ -67,6 +67,12 @@ module.exports = {
           {
             loader: "image-webpack-loader",
             options: {
+              // JPEG compression is off: the mozjpeg tool cannot be installed on
+              // the deploy server (its download is blocked and building it needs
+              // nasm), and without this the loader fails on every image.
+              mozjpeg: {
+                enabled: false,
+              },
               query: {
                 mozjpeg: {
                   progressive: true,
